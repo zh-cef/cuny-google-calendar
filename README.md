@@ -1,2 +1,3 @@
 # cuny-google-calendar
-A light Java application that syncs your CUNYfirst class schedule to Google Calendar.
+#Under Construction#
+A Google Extension that catch data from CUNY ScheduleBuilder and store it into your Google Calendar.
