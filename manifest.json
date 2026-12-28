@@ -1,10 +1,28 @@
 {
-    "manifest_version": 3,
-    "name": "CUNY Google Calendar",
-    "version": "1.0",
-    "description": "Add courses from CUNY schedule to Google Calendar",
-    "permissions": ["tabs"],
-    "action": {
-        "default_popup": "popup.html"
+  "manifest_version": 3,
+  "name": "CUNY Google Calendar",
+  "version": "1.0",
+  "description": "Add courses from CUNY schedule to Google Calendar",
+  "permissions": ["storage", "identity"],
+  "oauth2": {
+    "client_id": "570379023374-8l2aaar2q40rffvbs00e3fpvrh2vkp1i.apps.googleusercontent.com",
+    "scopes": ["https://www.googleapis.com/auth/calendar"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://sb.cunyfirst.cuny.edu/*"],
+      "js": ["page-script.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://sb.cunyfirst.cuny.edu/*"],
+      "js": ["content-script.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED"
     }
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  }
 }

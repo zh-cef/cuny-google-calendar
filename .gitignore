@@ -1,7 +1,2 @@
 ### VS Code ###
 .vscode/
-
-class-data.xml
-enrollment.json
-/src/main/resources/credentials.json
-/tokens/
