@@ -123,7 +123,10 @@ const syncEnrolledSchedule = () => {
     const parsedSchedule = xmlParse(xmlRaw, enrolledByKey);
 
     chrome.storage.local.set({ parsedSchedule });
-  } catch (err) {}
+  } catch (err) {
+    console.error("Could not parse schedule:", err);
+    chrome.storage.local.remove("parsedSchedule");
+  }
 };
 
 window.addEventListener("message", (event) => {
@@ -134,7 +137,6 @@ window.addEventListener("message", (event) => {
   if (url.includes("/api/class-data")) {
     try {
       classData = data;
-      chrome.storage.local.set({ classData });
       console.log("Fetched class data");
       syncEnrolledSchedule();
     } catch (err) {
@@ -142,7 +144,6 @@ window.addEventListener("message", (event) => {
     }
   } else if (url.includes("/api/getEnrollmentState")) {
     enrollmentState = data;
-    chrome.storage.local.set({ enrollmentState });
     console.log("Fetched enrollment state");
     syncEnrolledSchedule();
   }

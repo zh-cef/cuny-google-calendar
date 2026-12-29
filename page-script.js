@@ -12,7 +12,7 @@ console.log("page-script.js loaded successfully!");
   XMLHttpRequest.prototype.send = function (...args) {
     this.addEventListener("load", function () {
       const url = this.responseURL || this._requestURL || "";
-      if (this.status < 200 && this.status >= 300) return;
+      if (this.status < 200 || this.status >= 300) return;
 
       const isClassData = url.includes("/api/class-data");
       const isEnrollmentState = url.includes("/api/getEnrollmentState");
