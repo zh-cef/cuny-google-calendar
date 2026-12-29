@@ -22,7 +22,9 @@ const toGoogleCalendarEvent = (course, block) => {
   const diff = (target - start.getDay() + 7) % 7;
   start.setDate(start.getDate() + diff);
   const firstDateStr = formatLocalDate(start);
-  const end = block.endDate.replaceAll("-", "") + "T235959Z";
+  const end = new Date(`${block.endDate}T23:59:59`)
+    .toISOString()
+    .replace(/[-:]|\.\d{3}/g, "");
 
   return {
     summary: course.title,
@@ -40,63 +42,93 @@ const toGoogleCalendarEvent = (course, block) => {
   };
 };
 
-const getOrCreateTermCalendar = async (token, termName) => {
-  const summary = `CUNY - ${termName}`;
+const getOrCreateTermCalendar = async (token, term) => {
+  const base = "https://www.googleapis.com/calendar/v3/calendars";
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  };
 
-  const listRes = await fetch(
-    "https://www.googleapis.com/calendar/v3/users/me/calendarList",
-    {
-      headers: { Authorization: `Bearer ${token}` },
-    },
-  );
+  const { calendarIds = {} } = await chrome.storage.local.get("calendarIds");
+  const savedId = calendarIds[term];
 
-  if (!listRes.ok) {
-    const errText = await listRes.text();
-    throw new Error(`Failed to list calendars (${listRes.status}): ${errText}`);
+  if (savedId) {
+    const res = await fetch(`${base}/${encodeURIComponent(savedId)}`, {
+      headers,
+    });
+
+    if (res.ok) return savedId;
+    if (res.status !== 404 && res.status !== 410) {
+      if (res.status === 401) {
+        await chrome.identity.removeCachedAuthToken({ token });
+      }
+      throw new Error(`Could not open the calendar (${res.status})`);
+    }
   }
 
-  const listData = await listRes.json();
-  const existing = listData.items?.find((cal) => cal.summary === summary);
-  if (existing) return existing.id;
-
-  const createRes = await fetch(
-    "https://www.googleapis.com/calendar/v3/calendars",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        summary,
-        timeZone: TIME_ZONE,
-      }),
-    },
-  );
+  const createRes = await fetch(base, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      summary: `CUNY - ${term}`,
+      timeZone: TIME_ZONE,
+    }),
+  });
 
   if (!createRes.ok) {
+    if (createRes.status === 401) {
+      await chrome.identity.removeCachedAuthToken({ token });
+    }
     const errText = await createRes.text();
     throw new Error(
       `Failed to create calendar (${createRes.status}): ${errText}`,
     );
   }
 
-  const created = await createRes.json();
-  return created.id;
+  const { id } = await createRes.json();
+  await chrome.storage.local.set({
+    calendarIds: { ...calendarIds, [term]: id },
+  });
+  return id;
 };
 
-const insertEvent = async (token, event, calendarID) => {
-  const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarID)}/events`,
-    {
-      method: "POST",
+const makeEventId = async (term, course, block) => {
+  const key = [
+    term,
+    course.cnKey,
+    course.enr,
+    block.day,
+    block.startTime,
+    block.startDate,
+  ].join("|");
+
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(key),
+  );
+
+  return [...new Uint8Array(hash)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+};
+
+const insertEvent = async (token, event, calendarId) => {
+  const eventsUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`;
+  const send = (method, url) =>
+    fetch(url, {
+      method,
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(event),
-    },
-  );
+    });
+
+  let res = await send("POST", eventsUrl);
+
+  if (res.status === 409) {
+    res = await send("PUT", `${eventsUrl}/${event.id}`);
+  }
 
   if (res.status === 401) {
     await chrome.identity.removeCachedAuthToken({ token });
@@ -112,7 +144,14 @@ const insertEvent = async (token, event, calendarID) => {
 document.addEventListener("DOMContentLoaded", () => {
   const goScheduleBuilderButton = document.querySelector("#goScheduleBuilder");
   const syncButton = document.querySelector("#syncData");
+  const status = document.querySelector("#status");
   const SCHEDULE_BUILDER_URL = "https://sb.cunyfirst.cuny.edu/";
+
+  chrome.storage.local.get("parsedSchedule").then(({ parsedSchedule }) => {
+    status.textContent = parsedSchedule?.matchedCourses.length
+      ? `Ready: ${parsedSchedule.term}, ${parsedSchedule.matchedCourses.length} courses`
+      : "Open Schedule Builder and load your schedule first.";
+  });
 
   goScheduleBuilderButton.addEventListener("click", () => {
     chrome.tabs.create({ url: SCHEDULE_BUILDER_URL });
@@ -125,18 +164,30 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const { parsedSchedule } =
         await chrome.storage.local.get("parsedSchedule");
+      if (!parsedSchedule?.matchedCourses.some((c) => c.blocks.length)) {
+        status.textContent =
+          "No class meetings found. Load your schedule in Schedule Builder first.";
+        return;
+      }
+      status.textContent = `Exporting ${parsedSchedule.term}...`;
       const token = await getAccessToken();
-      const termName = parsedSchedule.term;
-      const calendarID = await getOrCreateTermCalendar(token, termName);
+      const term = parsedSchedule.term;
+      const calendarId = await getOrCreateTermCalendar(token, term);
 
+      let count = 0;
       for (const course of parsedSchedule.matchedCourses) {
         for (const block of course.blocks) {
           const event = toGoogleCalendarEvent(course, block);
-          await insertEvent(token, event, calendarID);
+          event.id = await makeEventId(term, course, block);
+          event.status = "confirmed";
+          await insertEvent(token, event, calendarId);
+          count++;
         }
       }
+      status.textContent = `Done: ${count} weekly events in "CUNY - ${term}".`;
     } catch (err) {
       console.error("Export failed:", err);
+      status.textContent = `Export failed: ${err.message}`;
     } finally {
       syncButton.disabled = false;
       syncButton.textContent = originalText;
